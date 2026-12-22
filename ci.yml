@@ -1,0 +1,28 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+        env:
+          PYTHONPATH: src
+      - name: Smoke-test the CLI
+        run: |
+          PYTHONPATH=src python -m llama_receipt --version
+          PYTHONPATH=src python -m llama_receipt from-json tests/fixtures/llama_bench_doc_example.json -o /tmp/receipt.json --no-md
+          PYTHONPATH=src python -m llama_receipt render /tmp/receipt.json > /dev/null
+          PYTHONPATH=src python -m llama_receipt compare /tmp/receipt.json /tmp/receipt.json
