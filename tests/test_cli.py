@@ -90,6 +90,17 @@ class CliTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("PASS", proc.stdout)
 
+    def test_check_warns_about_stddev_mismatch_but_still_passes(self):
+        rows = sup.load_fixture_json("llama_bench_22300_stddev.json")
+        receipt = sup.build_complete_receipt(self.tmp.name, rows=rows)
+        path = os.path.join(self.tmp.name, "stddev.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(receipt, fh)
+        proc = run_cli("check", path)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("PASS", proc.stdout)
+        self.assertIn("W_STDDEV_MISMATCH", proc.stdout)
+
     def test_compare_exit_codes(self):
         receipt = sup.build_complete_receipt(self.tmp.name)
         a = os.path.join(self.tmp.name, "a.json")

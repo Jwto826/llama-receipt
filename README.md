@@ -177,7 +177,14 @@ Errors (the receipt is incomplete without them):
 - `E_WORKLOAD` — `n_prompt` / `n_gen` / `n_depth` missing
 
 Warnings: no command line recorded, no peak-VRAM sample, fewer than 3
-repetitions, no per-repetition samples, spread above 5%, CPU/RAM not recorded.
+repetitions, no per-repetition samples, spread above 5%, CPU/RAM not recorded,
+and `W_STDDEV_MISMATCH`: `samples_ns` has two or more values but the reported
+`stddev_ns` is missing, non-finite, negative, or disagrees with the two-pass
+sample standard deviation of `samples_ns` by more than 1%. `llama-bench`'s
+one-pass `stdev()` subtracts two large similar sums, so it can overflow or lose
+precision and print a wildly wrong `stddev_ns` or `NaN`
+([ggml-org/llama.cpp#22300](https://github.com/ggml-org/llama.cpp/issues/22300));
+the raw samples are kept verbatim, so the spread can be recomputed from them.
 Info: all tests at depth 0, bits/weight not computable.
 
 ## What `compare` does
@@ -241,7 +248,7 @@ matched tests (4):
 ## Development
 
 ```bash
-python -m unittest discover -s tests -v      # 69 tests, stdlib only
+python -m unittest discover -s tests -v      # 76 tests, stdlib only
 ```
 
 Layout:

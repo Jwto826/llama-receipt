@@ -120,6 +120,58 @@ class CheckReceiptTest(unittest.TestCase):
         self.assertEqual(set(counts), {"error", "warn", "info"})
         self.assertEqual(counts["error"], 0)
 
+    def test_matching_stddev_does_not_warn(self):
+        findings = check_receipt(self.receipt)
+        self.assertNotIn("W_STDDEV_MISMATCH", codes(findings))
+
+    def test_llama_cpp_22300_stddev_mismatch_is_a_warning(self):
+        rows = sup.load_fixture_json("llama_bench_22300_stddev.json")
+        receipt = sup.build_complete_receipt(self.tmp.name, rows=rows)
+        findings = check_receipt(receipt)
+        mismatch = [f for f in findings if f["code"] == "W_STDDEV_MISMATCH"]
+        self.assertEqual(len(mismatch), 1, findings)
+        self.assertEqual(mismatch[0]["level"], "warn")
+        self.assertFalse(has_errors(findings), findings)
+        message = mismatch[0]["message"]
+        self.assertIn("pp512", message)
+        self.assertIn("3722529745", message)
+        self.assertIn("148894758", message)
+        self.assertIn("22300", message)
+
+    def test_single_sample_or_missing_samples_is_not_flagged(self):
+        receipt = copy.deepcopy(self.receipt)
+        receipt["llama_bench"][0]["samples_ns"] = [receipt["llama_bench"][0]["samples_ns"][0]]
+        receipt["llama_bench"][0]["stddev_ns"] = 999999999
+        receipt["llama_bench"][1].pop("samples_ns")
+        receipt["llama_bench"][1]["stddev_ns"] = 999999999
+        findings = check_receipt(receipt)
+        self.assertNotIn("W_STDDEV_MISMATCH", codes(findings))
+
+    def test_missing_stddev_ns_with_samples_is_a_warning(self):
+        receipt = copy.deepcopy(self.receipt)
+        receipt["llama_bench"][0].pop("stddev_ns")
+        findings = check_receipt(receipt)
+        self.assertIn("W_STDDEV_MISMATCH", codes(findings))
+        self.assertFalse(has_errors(findings))
+
+    def test_nan_and_negative_stddev_are_warnings(self):
+        receipt = copy.deepcopy(self.receipt)
+        receipt["llama_bench"][0]["stddev_ns"] = float("nan")
+        receipt["llama_bench"][1]["stddev_ns"] = -5
+        findings = check_receipt(receipt)
+        messages = [f["message"] for f in findings if f["code"] == "W_STDDEV_MISMATCH"]
+        self.assertEqual(len(messages), 2, findings)
+        self.assertTrue(any("non-finite" in m for m in messages), messages)
+        self.assertTrue(any("negative" in m for m in messages), messages)
+        self.assertFalse(has_errors(findings))
+
+    def test_stddev_within_tolerance_is_not_flagged(self):
+        receipt = copy.deepcopy(self.receipt)
+        # two-pass sample stddev of row 0's samples_ns is 1453752.52
+        receipt["llama_bench"][0]["stddev_ns"] = int(1453752.52 * 1.005)
+        findings = check_receipt(receipt)
+        self.assertNotIn("W_STDDEV_MISMATCH", codes(findings))
+
 
 if __name__ == "__main__":
     unittest.main()

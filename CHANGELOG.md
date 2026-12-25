@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `check`: new warning `W_STDDEV_MISMATCH`. When `samples_ns` has two or more
+  values and the reported `stddev_ns` is missing, non-finite, negative, or
+  disagrees with the two-pass sample standard deviation of `samples_ns` by more
+  than 1%, `check` says so with the recomputed value. This catches rows where
+  `llama-bench`'s one-pass `stdev()` overflowed or lost precision and printed a
+  wildly wrong `stddev_ns` or `NaN`
+  ([ggml-org/llama.cpp#22300](https://github.com/ggml-org/llama.cpp/issues/22300)).
+- Test fixture from the numbers in ggml-org/llama.cpp#22300 (reported
+  `stddev_ns` 3722529745 vs two-pass 148894758) plus edge cases (matching
+  spread, single sample, missing `samples_ns`, missing / `NaN` / negative
+  `stddev_ns`); 76 unit tests.
+
 ## [0.1.0] - 2026-12-23
 
 First public release.

@@ -9,9 +9,23 @@ Levels:
 
 from __future__ import annotations
 
-from typing import Any, Dict, List
+import math
+from typing import Any, Dict, List, Optional
+
+from .emit import test_label
 
 _GPU_BACKENDS = ("CUDA", "VULKAN", "METAL", "ROCM", "HIP", "SYCL", "OPENCL", "MUSA")
+
+# A reported stddev_ns this far from the two-pass value recomputed from
+# samples_ns is treated as wrong.  llama-bench prints stddev_ns truncated to an
+# integer, so an honest row agrees to within a nanosecond.
+_STDDEV_REL_TOL = 0.01
+_STDDEV_ABS_TOL_NS = 1.0
+_STDDEV_HINT = (
+    "llama-bench's one-pass stdev() subtracts two large similar sums, so it can "
+    "overflow or lose precision and print a wildly wrong stddev_ns or NaN "
+    "(ggml-org/llama.cpp#22300); recompute the spread two-pass from samples_ns"
+)
 
 
 def _finding(level: str, code: str, message: str) -> Dict[str, str]:
@@ -21,6 +35,67 @@ def _finding(level: str, code: str, message: str) -> Dict[str, str]:
 def _rows(receipt: Dict[str, Any]) -> List[Dict[str, Any]]:
     rows = receipt.get("llama_bench")
     return rows if isinstance(rows, list) else []
+
+
+def _two_pass_sample_stddev(samples: List[float]) -> float:
+    """Sample standard deviation (n-1 denominator) via deviations from the mean."""
+    n = len(samples)
+    mean = sum(samples) / float(n)
+    return math.sqrt(sum((x - mean) ** 2 for x in samples) / float(n - 1))
+
+
+def _fmt_ns(value: float) -> str:
+    if value >= 1000.0:
+        return "%d" % int(round(value))
+    return ("%.3f" % value).rstrip("0").rstrip(".")
+
+
+def _stddev_finding(row: Dict[str, Any]) -> Optional[Dict[str, str]]:
+    """Compare reported stddev_ns with the two-pass sample stddev of samples_ns."""
+    samples = row.get("samples_ns")
+    if not isinstance(samples, list) or len(samples) < 2:
+        return None
+    values: List[float] = []
+    for x in samples:
+        if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(float(x)):
+            return None
+        values.append(float(x))
+    expected = _two_pass_sample_stddev(values)
+    label = test_label(row)
+    raw = row.get("stddev_ns")
+    problem: Optional[str] = None
+    reported: Optional[float] = None
+    if raw is None:
+        problem = "is missing"
+    else:
+        try:
+            reported = float(raw)
+        except (TypeError, ValueError):
+            problem = "is not a number (%r)" % (raw,)
+        if reported is not None:
+            if not math.isfinite(reported):
+                problem = "is non-finite (%s)" % (reported,)
+            elif reported < 0:
+                problem = "is negative (%s)" % (_fmt_ns(reported),)
+            else:
+                tolerance = max(_STDDEV_REL_TOL * expected, _STDDEV_ABS_TOL_NS)
+                diff = abs(reported - expected)
+                if diff > tolerance:
+                    if expected > 0:
+                        pct = 100.0 * diff / expected
+                        detail = ("%.0f" if pct >= 10.0 else "%.1f") % pct
+                        problem = "%s disagrees with the two-pass sample stddev of samples_ns (%s, off by %s%%)" % (
+                            _fmt_ns(reported), _fmt_ns(expected), detail)
+                    else:
+                        problem = "%s disagrees with the two-pass sample stddev of samples_ns (0)" % _fmt_ns(reported)
+    if problem is None:
+        return None
+    if problem.startswith("is "):
+        how = "reported stddev_ns %s while samples_ns has %d value(s) (two-pass sample stddev %s)" % (
+            problem, len(values), _fmt_ns(expected))
+    else:
+        how = "reported stddev_ns %s" % problem
+    return _finding("warn", "W_STDDEV_MISMATCH", "%s: %s; %s" % (label, how, _STDDEV_HINT))
 
 
 def check_receipt(receipt: Dict[str, Any]) -> List[Dict[str, str]]:
@@ -128,6 +203,12 @@ def check_receipt(receipt: Dict[str, Any]) -> List[Dict[str, str]]:
         findings.append(_finding("warn", "W_FEW_REPS", "%d test(s) have fewer than 3 repetitions" % few_reps))
     if high_spread:
         findings.append(_finding("warn", "W_SPREAD", "%d test(s) have a spread above 5%% of the mean" % high_spread))
+
+    # --- reported spread vs the raw samples --------------------------------
+    for row in rows:
+        finding = _stddev_finding(row)
+        if finding is not None:
+            findings.append(finding)
 
     # --- coverage -----------------------------------------------------------
     if tests and all((t.get("n_depth") or 0) == 0 for t in tests):
